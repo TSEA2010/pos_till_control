@@ -10,6 +10,9 @@ Standalone Frappe/ERPNext patch app for **POSNext** (and `pos_addons`) that enfo
 - **Idempotency & Offline Quarantine**: Deduplicates online retries and offline syncs via `custom_client_request_id` / `custom_offline_id`, and routes offline sales synced after till revocation/disable into a supervisor-reviewable state.
 - **Reporting**: `Till Sales and Variance` Script Report grouped by `POS Till`, `Cost Center`, `POS Profile`, and cashier, reconciled against `GL Entry`.
 
+## Documentation
+- See [USER_MANUAL.md](USER_MANUAL.md) for setup, supervisor registration, cashier workflows, offline handling, and troubleshooting.
+
 ## Installation
 ```bash
 bench get-app <repo-url>
