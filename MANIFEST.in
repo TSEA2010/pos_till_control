@@ -1,0 +1,1 @@
+recursive-include pos_till_control *.json *.js *.css *.html *.txt *.md *.png *.svg *.woff *.woff2
