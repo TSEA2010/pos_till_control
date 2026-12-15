@@ -6,10 +6,12 @@ from frappe.utils import get_datetime, nowdate, nowtime
 
 from pos_till_control.pos_till_control.till_service import (
 	find_existing_invoice,
+	get_allowed_profiles_for_till,
 	get_open_shift_for_cashier,
 	get_open_shift_for_till,
 	is_supervisor,
 	lock_till_and_user,
+	resolve_shift_profile,
 	resolve_till_from_token,
 	stamp_till_fields,
 )
@@ -40,12 +42,13 @@ def _call_delegate(primary_path: str, fallback_path: str | None = None, *args, *
 @frappe.whitelist()
 def get_opening_dialog_data():
 	till = resolve_till_from_token(allow_disabled=False)
+	allowed = set(get_allowed_profiles_for_till(till, only_enabled=True))
 	data = _call_delegate("pos_next.api.shifts.get_opening_dialog_data")
 	if isinstance(data, dict):
-		data["pos_profiles_data"] = [p for p in data.get("pos_profiles_data", []) if p.get("name") == till.pos_profile]
+		data["pos_profiles_data"] = [p for p in data.get("pos_profiles_data", []) if p.get("name") in allowed]
 		companies = {p.get("company") for p in data["pos_profiles_data"]}
 		data["companies"] = [c for c in data.get("companies", []) if c.get("name") in companies]
-		data["payments_method"] = [m for m in data.get("payments_method", []) if m.get("parent") == till.pos_profile]
+		data["payments_method"] = [m for m in data.get("payments_method", []) if m.get("parent") in allowed]
 		data["pos_till"] = till.name
 	return data
 
@@ -53,9 +56,10 @@ def get_opening_dialog_data():
 @frappe.whitelist()
 def get_pos_profiles():
 	till = resolve_till_from_token(allow_disabled=False)
+	allowed = set(get_allowed_profiles_for_till(till, only_enabled=True))
 	result = _call_delegate("pos_next.api.pos_profile.get_pos_profiles")
 	if isinstance(result, list):
-		return [r for r in result if (r.get("name") if isinstance(r, dict) else r) == till.pos_profile]
+		return [r for r in result if (r.get("name") if isinstance(r, dict) else r) in allowed]
 	return result
 
 
@@ -65,9 +69,10 @@ def check_opening_shift(user=None):
 	open_shift = get_open_shift_for_till(till.name)
 	if not open_shift:
 		return None
+	active_profile = open_shift.pos_profile or till.pos_profile
 	return {
 		"pos_opening_shift": frappe.get_doc("POS Opening Shift", open_shift.name),
-		"pos_profile": frappe.get_doc("POS Profile", till.pos_profile),
+		"pos_profile": frappe.get_doc("POS Profile", active_profile),
 		"company": frappe.get_doc("Company", till.company),
 		"pos_till": till.as_dict(),
 		"server_now": str(get_datetime()),
@@ -96,6 +101,7 @@ def create_opening_shift(pos_profile=None, company=None, balance_details=None):
 				_("Cashier {0} already has an open shift: {1}.").format(cashier, existing_cashier.name)
 			)
 
+		chosen_profile = resolve_shift_profile(till, requested_profile=pos_profile)
 		parsed_balance = json.loads(balance_details) if isinstance(balance_details, str) else (balance_details or [])
 		doc = frappe.get_doc(
 			{
@@ -104,7 +110,7 @@ def create_opening_shift(pos_profile=None, company=None, balance_details=None):
 				"posting_date": nowdate(),
 				"posting_time": nowtime(),
 				"user": cashier,
-				"pos_profile": till.pos_profile,
+				"pos_profile": chosen_profile,
 				"company": till.company,
 				"status": "Open",
 			}
@@ -116,13 +122,13 @@ def create_opening_shift(pos_profile=None, company=None, balance_details=None):
 				for d in parsed_balance
 			],
 		)
-		stamp_till_fields(doc, till, cashier=cashier)
+		stamp_till_fields(doc, till, cashier=cashier, active_profile=chosen_profile)
 		doc.insert(ignore_permissions=True)
 		doc.submit()
 
 		return {
 			"pos_opening_shift": doc.as_dict(),
-			"pos_profile": frappe.get_doc("POS Profile", till.pos_profile),
+			"pos_profile": frappe.get_doc("POS Profile", chosen_profile),
 			"company": frappe.get_doc("Company", till.company),
 			"pos_till": till.as_dict(),
 		}
@@ -150,7 +156,12 @@ def submit_closing_shift(closing_shift):
 	try:
 		payload = json.loads(closing_shift) if isinstance(closing_shift, str) else (closing_shift or {})
 		if isinstance(payload, dict):
-			payload["pos_profile"] = till.pos_profile
+			open_pos_profile = (
+				frappe.db.get_value("POS Opening Shift", payload.get("pos_opening_shift"), "pos_profile")
+				if payload.get("pos_opening_shift")
+				else None
+			)
+			payload["pos_profile"] = open_pos_profile or till.pos_profile
 			payload["custom_pos_till"] = till.name
 			closing_shift = json.dumps(payload, default=str)
 		return _call_delegate(
@@ -171,7 +182,7 @@ def _inject_till_into_invoice_payload(raw_data, till, open_shift):
 	if not isinstance(obj, dict):
 		return raw_data, None, None, None
 	inv = obj.get("invoice") if "invoice" in obj and isinstance(obj["invoice"], dict) else obj
-	inv["pos_profile"] = till.pos_profile
+	inv["pos_profile"] = (open_shift.pos_profile if open_shift else None) or till.pos_profile
 	inv["company"] = till.company
 	inv["custom_pos_till"] = till.name
 	inv["custom_till_number"] = till.till_number
@@ -244,9 +255,10 @@ def submit_invoice(invoice=None, data=None):
 @frappe.whitelist()
 def create_deposit_order(*args, **kwargs):
 	till = resolve_till_from_token(allow_disabled=False)
+	open_shift = get_open_shift_for_till(till.name)
 	frappe.flags.in_pos_api = True
 	try:
-		kwargs["pos_profile"] = till.pos_profile
+		kwargs["pos_profile"] = (open_shift.pos_profile if open_shift else None) or till.pos_profile
 		return _call_delegate("pos_addons.pos_next_patch.api.deposit.create_deposit_order", None, *args, **kwargs)
 	finally:
 		frappe.flags.in_pos_api = False
@@ -255,10 +267,10 @@ def create_deposit_order(*args, **kwargs):
 @frappe.whitelist()
 def pay_deposit_balance(*args, **kwargs):
 	till = resolve_till_from_token(allow_disabled=False)
+	open_shift = get_open_shift_for_till(till.name)
 	frappe.flags.in_pos_api = True
 	try:
-		kwargs["pos_profile"] = till.pos_profile
-		open_shift = get_open_shift_for_till(till.name)
+		kwargs["pos_profile"] = (open_shift.pos_profile if open_shift else None) or till.pos_profile
 		if open_shift:
 			kwargs["pos_opening_shift"] = open_shift.name
 		return _call_delegate("pos_addons.pos_next_patch.api.deposit.pay_deposit_balance", None, *args, **kwargs)

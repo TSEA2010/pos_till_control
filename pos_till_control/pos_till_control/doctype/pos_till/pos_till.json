@@ -13,6 +13,8 @@
   "column_break_main",
   "pos_profile",
   "disabled",
+  "allowed_profiles_section",
+  "allowed_pos_profiles",
   "registration_section",
   "registered_by",
   "registered_at",
@@ -78,6 +80,18 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Disabled"
+  },
+  {
+   "fieldname": "allowed_profiles_section",
+   "fieldtype": "Section Break",
+   "label": "Allowed POS Profiles (Shift-Based)"
+  },
+  {
+   "description": "Add all POS Profiles permitted on this computer across shifts. The default POS Profile above is always allowed.",
+   "fieldname": "allowed_pos_profiles",
+   "fieldtype": "Table",
+   "label": "Allowed POS Profiles",
+   "options": "POS Till Profile"
   },
   {
    "collapsible": 1,

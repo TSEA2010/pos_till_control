@@ -3,11 +3,13 @@ from frappe import _
 
 from pos_till_control.pos_till_control.till_service import (
 	find_existing_invoice,
+	get_allowed_profiles_for_till,
 	get_open_shift_for_cashier,
 	get_open_shift_for_till,
 	is_pos_context,
 	is_supervisor,
 	lock_till_and_user,
+	resolve_shift_profile,
 	resolve_till_from_token,
 	stamp_till_fields,
 )
@@ -42,7 +44,8 @@ def validate_pos_opening_shift(doc, method=None):
 			)
 		)
 
-	stamp_till_fields(doc, till, cashier=cashier)
+	chosen_profile = resolve_shift_profile(till, requested_profile=doc.get("pos_profile"))
+	stamp_till_fields(doc, till, cashier=cashier, active_profile=chosen_profile)
 	doc.company = till.company
 
 
@@ -91,7 +94,8 @@ def before_validate_pos_doc(doc, method=None):
 		return
 
 	till = resolve_till_from_token(allow_disabled=False)
-	stamp_till_fields(doc, till)
+	open_shift = get_open_shift_for_till(till.name)
+	stamp_till_fields(doc, till, active_profile=open_shift.pos_profile if open_shift else till.pos_profile)
 
 
 def validate_pos_doc(doc, method=None):
@@ -118,7 +122,7 @@ def validate_pos_doc(doc, method=None):
 	if doc.meta.has_field("pos_opening_shift"):
 		doc.pos_opening_shift = open_shift.name
 
-	stamp_till_fields(doc, till)
+	stamp_till_fields(doc, till, active_profile=open_shift.pos_profile)
 
 	if doc.is_new():
 		dup = find_existing_invoice(
@@ -137,4 +141,5 @@ def validate_pos_supporting_doc(doc, method=None):
 	if getattr(frappe.flags, "till_sync_override", False):
 		return
 	till = resolve_till_from_token(allow_disabled=False)
-	stamp_till_fields(doc, till)
+	open_shift = get_open_shift_for_till(till.name)
+	stamp_till_fields(doc, till, active_profile=open_shift.pos_profile if open_shift else till.pos_profile)

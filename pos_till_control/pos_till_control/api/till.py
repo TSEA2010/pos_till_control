@@ -5,6 +5,7 @@ from frappe.utils import now_datetime
 
 from pos_till_control.pos_till_control.till_service import (
 	generate_device_token,
+	get_allowed_profiles_for_till,
 	get_open_shift_for_cashier,
 	get_open_shift_for_till,
 	get_token_from_request,
@@ -45,7 +46,8 @@ def get_till_context():
 		"till_number": till.till_number,
 		"cost_center": till.cost_center,
 		"company": till.company,
-		"pos_profile": till.pos_profile,
+		"pos_profile": open_shift.pos_profile if open_shift else till.pos_profile,
+		"allowed_pos_profiles": get_allowed_profiles_for_till(till, only_enabled=True),
 		"disabled": bool(till.disabled),
 		"token_version": till.token_version,
 		"can_register": is_supervisor(),

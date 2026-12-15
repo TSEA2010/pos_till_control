@@ -38,12 +38,26 @@ class POSTill(Document):
 			)
 
 	def _validate_profile_company_and_cost_center(self):
+		profiles = []
 		if self.pos_profile:
-			profile_company = frappe.db.get_value("POS Profile", self.pos_profile, "company")
+			profiles.append(self.pos_profile)
+		seen = set()
+		deduped = []
+		for row in self.get("allowed_pos_profiles") or []:
+			if not row.pos_profile or row.pos_profile in seen:
+				continue
+			seen.add(row.pos_profile)
+			deduped.append(row)
+			profiles.append(row.pos_profile)
+		if len(deduped) != len(self.get("allowed_pos_profiles") or []):
+			self.set("allowed_pos_profiles", deduped)
+
+		for prof in profiles:
+			profile_company = frappe.db.get_value("POS Profile", prof, "company")
 			if profile_company and self.company and profile_company != self.company:
 				frappe.throw(
 					_("POS Profile {0} belongs to Company {1}, not {2}.").format(
-						self.pos_profile, profile_company, self.company
+						prof, profile_company, self.company
 					)
 				)
 		if self.cost_center:

@@ -60,13 +60,45 @@ def resolve_till_from_token(token: str | None = None, allow_disabled: bool = Fal
 		)
 
 	if frappe.db.get_value("POS Profile", till.pos_profile, "disabled") and not allow_disabled:
-		frappe.throw(
-			_("POS Profile {0} for Till {1} is disabled.").format(till.pos_profile, till.till_code),
-			frappe.PermissionError,
-		)
+		# Allow if at least one profile in allowed_pos_profiles is enabled
+		allowed = get_allowed_profiles_for_till(till, only_enabled=True)
+		if not allowed:
+			frappe.throw(
+				_("All POS Profiles for Till {0} are disabled.").format(till.till_code),
+				frappe.PermissionError,
+			)
 
 	_touch_last_seen(till)
 	return till
+
+
+def get_allowed_profiles_for_till(till, only_enabled: bool = False) -> list[str]:
+	"""Return all POS Profiles permitted on this till (default + Allowed POS Profiles child table)."""
+	candidates = []
+	if till.get("pos_profile"):
+		candidates.append(till.pos_profile)
+	for row in till.get("allowed_pos_profiles") or []:
+		if row.get("pos_profile") and row.pos_profile not in candidates:
+			candidates.append(row.pos_profile)
+	if not only_enabled:
+		return candidates
+	return [p for p in candidates if not frappe.db.get_value("POS Profile", p, "disabled")]
+
+
+def resolve_shift_profile(till, requested_profile: str | None = None, open_shift=None) -> str:
+	"""Return the active POS Profile for the current shift, or validate a requested profile on shift open."""
+	if open_shift and open_shift.get("pos_profile"):
+		return open_shift.pos_profile
+	allowed = get_allowed_profiles_for_till(till, only_enabled=True)
+	chosen = requested_profile or till.pos_profile
+	if chosen not in allowed:
+		frappe.throw(
+			_("POS Profile {0} is not allowed on POS Till {1}. Allowed: {2}").format(
+				chosen, till.till_code, ", ".join(allowed) or _("None")
+			),
+			frappe.PermissionError,
+		)
+	return chosen
 
 
 def _touch_last_seen(till):
@@ -163,9 +195,10 @@ def is_pos_context(doc) -> bool:
 	return False
 
 
-def stamp_till_fields(doc, till, cashier: str | None = None):
-	"""Server-stamp till, profile, cost center, and cashier onto a POS document."""
+def stamp_till_fields(doc, till, cashier: str | None = None, active_profile: str | None = None):
+	"""Server-stamp till, active shift profile, cost center, and cashier onto a POS document."""
 	cashier = cashier or frappe.session.user
+	profile = active_profile or till.pos_profile
 	if doc.meta.has_field("custom_pos_till"):
 		doc.custom_pos_till = till.name
 	if doc.meta.has_field("custom_till_number"):
@@ -173,9 +206,9 @@ def stamp_till_fields(doc, till, cashier: str | None = None):
 	if doc.meta.has_field("custom_pos_cashier") and not doc.get("custom_pos_cashier"):
 		doc.custom_pos_cashier = cashier
 	if doc.meta.has_field("pos_profile"):
-		doc.pos_profile = till.pos_profile
+		doc.pos_profile = profile
 	if doc.meta.has_field("custom_pos_profile"):
-		doc.custom_pos_profile = till.pos_profile
+		doc.custom_pos_profile = profile
 	if doc.meta.has_field("cost_center") and not doc.get("cost_center"):
 		doc.cost_center = till.cost_center
 
