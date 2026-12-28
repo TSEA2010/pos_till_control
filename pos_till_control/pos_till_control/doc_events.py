@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 
 from pos_till_control.pos_till_control.till_service import (
+	assert_shift_not_stale,
 	find_existing_invoice,
 	get_allowed_profiles_for_till,
 	get_open_shift_for_cashier,
@@ -59,7 +60,9 @@ def validate_pos_closing_shift(doc, method=None):
 		opening = frappe.db.get_value(
 			"POS Opening Shift",
 			doc.pos_opening_shift,
-			["user", "pos_profile", "custom_pos_till"] if frappe.db.has_column("POS Opening Shift", "custom_pos_till") else ["user", "pos_profile"],
+			["user", "pos_profile", "posting_date", "custom_pos_till"]
+			if frappe.db.has_column("POS Opening Shift", "custom_pos_till")
+			else ["user", "pos_profile", "posting_date"],
 			as_dict=True,
 		)
 		if opening:
@@ -78,6 +81,9 @@ def validate_pos_closing_shift(doc, method=None):
 					)
 				if doc.meta.has_field("custom_closed_by_supervisor"):
 					doc.custom_closed_by_supervisor = frappe.session.user
+			if opening.get("posting_date"):
+				# Shift Business Date = opening date (period_end_date stays real closing timestamp)
+				doc.posting_date = opening.posting_date
 
 	stamp_till_fields(doc, till, cashier=doc.user or frappe.session.user)
 
@@ -115,6 +121,7 @@ def validate_pos_doc(doc, method=None):
 			),
 			frappe.PermissionError,
 		)
+	assert_shift_not_stale(open_shift)
 
 	# Force shift & till consistency (never trust client-supplied shift/till on returns or resumed drafts)
 	if doc.meta.has_field("posa_pos_opening_shift"):

@@ -2,7 +2,7 @@ import hashlib
 import secrets
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import getdate, now_datetime, nowdate
 
 SUPERVISOR_ROLES = ("System Manager", "POS Supervisor", "Branch Manager")
 TILL_TOKEN_HEADER = "X-POS-Till-Token"
@@ -146,6 +146,17 @@ def get_open_shift_for_till(till_code: str):
 		["name", "user", "pos_profile", "period_start_date", "posting_date", "company"],
 		as_dict=True,
 	)
+
+
+def assert_shift_not_stale(open_shift):
+	"""Block new next-day sales when an open shift from a previous business date is still unclosed."""
+	if open_shift and open_shift.get("posting_date") and getdate(open_shift.posting_date) < getdate(nowdate()):
+		frappe.throw(
+			_("Shift {0} opened on {1} must be closed before starting today's sales.").format(
+				open_shift.name, open_shift.posting_date
+			),
+			frappe.PermissionError,
+		)
 
 
 def get_open_shift_for_cashier(user: str):

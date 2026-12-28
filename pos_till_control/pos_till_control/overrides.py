@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import get_datetime, nowdate, nowtime
 
 from pos_till_control.pos_till_control.till_service import (
+	assert_shift_not_stale,
 	find_existing_invoice,
 	get_allowed_profiles_for_till,
 	get_open_shift_for_cashier,
@@ -156,12 +157,19 @@ def submit_closing_shift(closing_shift):
 	try:
 		payload = json.loads(closing_shift) if isinstance(closing_shift, str) else (closing_shift or {})
 		if isinstance(payload, dict):
-			open_pos_profile = (
-				frappe.db.get_value("POS Opening Shift", payload.get("pos_opening_shift"), "pos_profile")
+			open_doc = (
+				frappe.db.get_value(
+					"POS Opening Shift",
+					payload.get("pos_opening_shift"),
+					["pos_profile", "posting_date"],
+					as_dict=True,
+				)
 				if payload.get("pos_opening_shift")
 				else None
 			)
-			payload["pos_profile"] = open_pos_profile or till.pos_profile
+			payload["pos_profile"] = (open_doc.get("pos_profile") if open_doc else None) or till.pos_profile
+			if open_doc and open_doc.get("posting_date"):
+				payload["posting_date"] = str(open_doc.posting_date)
 			payload["custom_pos_till"] = till.name
 			closing_shift = json.dumps(payload, default=str)
 		return _call_delegate(
@@ -209,6 +217,7 @@ def update_invoice(data):
 	open_shift = get_open_shift_for_till(till.name)
 	if not open_shift:
 		frappe.throw(_("POS Till {0} has no open shift.").format(till.till_code), frappe.PermissionError)
+	assert_shift_not_stale(open_shift)
 	frappe.flags.in_pos_api = True
 	try:
 		patched_data, _, _, _ = _inject_till_into_invoice_payload(data, till, open_shift)
@@ -234,6 +243,8 @@ def submit_invoice(invoice=None, data=None):
 	open_shift = get_open_shift_for_till(till.name)
 	if not open_shift and not getattr(frappe.flags, "till_sync_override", False):
 		frappe.throw(_("POS Till {0} has no open shift.").format(till.till_code), frappe.PermissionError)
+	if not getattr(frappe.flags, "till_sync_override", False):
+		assert_shift_not_stale(open_shift)
 
 	frappe.flags.in_pos_api = True
 	try:
@@ -256,6 +267,7 @@ def submit_invoice(invoice=None, data=None):
 def create_deposit_order(*args, **kwargs):
 	till = resolve_till_from_token(allow_disabled=False)
 	open_shift = get_open_shift_for_till(till.name)
+	assert_shift_not_stale(open_shift)
 	frappe.flags.in_pos_api = True
 	try:
 		kwargs["pos_profile"] = (open_shift.pos_profile if open_shift else None) or till.pos_profile
@@ -268,6 +280,7 @@ def create_deposit_order(*args, **kwargs):
 def pay_deposit_balance(*args, **kwargs):
 	till = resolve_till_from_token(allow_disabled=False)
 	open_shift = get_open_shift_for_till(till.name)
+	assert_shift_not_stale(open_shift)
 	frappe.flags.in_pos_api = True
 	try:
 		kwargs["pos_profile"] = (open_shift.pos_profile if open_shift else None) or till.pos_profile
@@ -284,6 +297,7 @@ def record_cash_movement(movement_type, amount, reason=""):
 	open_shift = get_open_shift_for_till(till.name)
 	if not open_shift:
 		frappe.throw(_("POS Till {0} has no open shift.").format(till.till_code), frappe.PermissionError)
+	assert_shift_not_stale(open_shift)
 	frappe.flags.in_pos_api = True
 	try:
 		return _call_delegate(
